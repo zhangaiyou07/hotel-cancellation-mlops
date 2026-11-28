@@ -111,6 +111,33 @@ XGBoost settings) with parameters and metrics. It then registers the best model 
 
 ---
 
+## Run the full stack (docker compose)
+
+```bash
+cp .env.example .env              # once: local passwords (git-ignored, never commit .env)
+docker compose up -d --build      # start everything
+docker compose ps                 # check that all services are Up / healthy
+docker compose down               # stop (add -v to also delete the databases)
+```
+
+| Service | URL on your computer | What it does |
+|---|---|---|
+| PostgreSQL | `localhost:5433` | `mlops` database (predictions, ground truth, drift metrics) and `mlflow` database |
+| MLflow | http://localhost:5001 | Experiment tracking and model registry (runs in Postgres, artifacts in a volume) |
+| Prometheus | http://localhost:9090 | Scrapes the model API's `/metrics` |
+| Grafana | http://localhost:3000 | Dashboards and alerts, provisioned from `infra/grafana` (dashboards as code) |
+
+To log training runs to the MLflow server in Docker instead of the local `mlflow.db`:
+
+```bash
+MLFLOW_TRACKING_URI=http://localhost:5001 python -m src.train
+```
+
+Ports 5001 and 5433 avoid clashes with macOS AirPlay (port 5000) and a locally installed Postgres (port 5432).
+The API, frontend, monitoring and training services are added to `docker-compose.yml` by their owners.
+
+---
+
 ## Experiment tracking (MLflow)
 
 Every training run is logged to MLflow with its parameters and metrics, evaluated on the out-of-time test set:
