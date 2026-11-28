@@ -167,6 +167,21 @@ alias points at the version the API will serve.
 
 ---
 
+## CI/CD (GitHub Actions)
+
+| Workflow | Runs on | What it does |
+|---|---|---|
+| `ci.yml` | every push and pull request | `ruff check .` (lint) and `pytest` (unit tests). Must pass before a PR can be merged. |
+| `cd.yml` | pull requests | Builds every Docker image (no push), so a broken Dockerfile is caught before merging. |
+| `cd.yml` | merge to `main` | Builds the images for `linux/amd64` and `linux/arm64` and publishes them to GitHub Container Registry as `ghcr.io/zhangaiyou07/hotel-mlops-<service>:latest` and `:sha-<commit>`. |
+
+Publishing uses the built-in `GITHUB_TOKEN`, so no extra accounts or secrets are needed. To publish a new
+service, add an entry (name, build context, Dockerfile) to the `matrix` in `.github/workflows/cd.yml`.
+
+Published images: https://github.com/zhangaiyou07?tab=packages&repo_name=hotel-cancellation-mlops
+
+---
+
 ## How we work (Git workflow)
 
 1. `main` is protected: no direct pushes. Every change goes through a pull request.
