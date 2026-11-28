@@ -1,0 +1,99 @@
+# Full local stack for the hotel-cancellation MLOps project.
+#   Start:  docker compose up -d --build
+#   Stop:   docker compose down          (add -v to also delete the databases)
+# Needs a .env file next to this one: copy .env.example to .env first.
+#
+# Ports on your computer:
+#   MLflow      http://localhost:5001   (5000 is often taken by macOS AirPlay)
+#   Prometheus  http://localhost:9090
+#   Grafana     http://localhost:3000
+#   PostgreSQL  localhost:5433          (5432 may already be used by a local Postgres)
+
+name: hotel-mlops
+
+services:
+  # Shared database: `mlops` (predictions, ground truth, drift metrics) and `mlflow` (MLflow runs + registry)
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: mlops
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d mlops"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Experiment tracking + model registry. Runs and models are stored in Postgres, artifacts in a volume
+  # and served over HTTP, so the training flow and the API only need MLFLOW_TRACKING_URI=http://mlflow:5000.
+  mlflow:
+    build: ./infra/mlflow
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: >
+      mlflow server
+      --host 0.0.0.0 --port 5000
+      --backend-store-uri postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/mlflow
+      --artifacts-destination /mlartifacts
+      --allowed-hosts localhost,localhost:*,127.0.0.1,127.0.0.1:*,mlflow,mlflow:*
+    volumes:
+      - mlflow-artifacts:/mlartifacts
+    ports:
+      - "5001:5000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  # --- Services added by teammates (each in their own PR) -------------------------------------------
+  # api:         Mo     -> build: {context: ., dockerfile: api/Dockerfile}, port 8000, needs
+  #                        MLFLOW_TRACKING_URI=http://mlflow:5000 and
+  #                        DATABASE_URL=postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/mlops
+  # frontend:    Siyu   -> needs API_URL=http://api:8000
+  # monitoring:  Cassie -> simulator + Evidently job, writes drift_metrics to the `mlops` database
+  # training:    Zexi   -> Prefect flow, MLFLOW_TRACKING_URI=http://mlflow:5000
+  # ----------------------------------------------------------------------------------------------------
+
+  # Scrapes the model API's /metrics endpoint (request count, latency, errors)
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+
+  # Dashboards and alerts. Data sources and dashboards are provisioned from infra/grafana (dashboards as code).
+  grafana:
+    image: grafana/grafana:11.3.1
+    depends_on:
+      - prometheus
+      - postgres
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # read by the Postgres data source in infra/grafana/provisioning/datasources/datasources.yml
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+
+volumes:
+  postgres-data:
+  mlflow-artifacts:
+  prometheus-data:
+  grafana-data:

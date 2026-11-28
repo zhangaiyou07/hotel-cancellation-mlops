@@ -1,0 +1,12 @@
+apiVersion: 1
+
+# Load every dashboard JSON in infra/grafana/dashboards (mounted at /var/lib/grafana/dashboards).
+# To change a dashboard: edit it in Grafana, export it as JSON, and commit the file here.
+providers:
+  - name: hotel-mlops
+    folder: Hotel MLOps
+    type: file
+    disableDeletion: true
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards
