@@ -93,6 +93,8 @@ flowchart LR
 conda create -n mlops python=3.11 -y
 conda activate mlops
 pip install -r requirements-dev.txt
+# macOS only: XGBoost needs the OpenMP runtime
+conda install -c conda-forge llvm-openmp -y
 
 # 2. lint + tests (same as CI)
 ruff check .
