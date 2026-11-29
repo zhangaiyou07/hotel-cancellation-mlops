@@ -1,0 +1,57 @@
+# Grafana alert rule as code (loaded at start-up from /etc/grafana/provisioning/alerting).
+# Fires when the last TWO drift-job runs both found more than 30% of the input features drifted,
+# so a single noisy window does not trigger it.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: drift
+    folder: Hotel MLOps
+    interval: 1m
+    rules:
+      - uid: hotel-data-drift
+        title: Data drift detected (share of drifted features > 0.3 in 2 consecutive runs)
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 86400
+              to: 0
+            datasourceUid: postgres
+            model:
+              refId: A
+              datasource:
+                type: grafana-postgresql-datasource
+                uid: postgres
+              editorMode: code
+              rawQuery: true
+              format: table
+              # the smaller of the last two runs: > 0.3 only if both runs drifted
+              rawSql: >-
+                SELECT min(share_drifted_columns) AS value
+                FROM (SELECT share_drifted_columns FROM drift_metrics
+                      ORDER BY computed_at DESC LIMIT 2) AS last_two
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0.3]
+        noDataState: OK        # no drift runs yet -> nothing to alert on
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+          team: hotel-mlops
+        annotations:
+          summary: Input data drift in the last two monitoring windows
+          description: >-
+            More than 30% of the model's input features drifted from the training data in two consecutive
+            Evidently runs. Check the "Drift & model performance" dashboard and consider retraining
+            (Prefect training flow).
+          __dashboardUid__: hotel-drift
+          __panelId__: "5"
