@@ -1,6 +1,7 @@
-"""Traffic simulator: sends unseen bookings (the out-of-time test set) to the model API, one request at
-a time, and stores each booking's true outcome in the ground_truth table so the drift job can later
-compute model performance.
+"""Traffic simulator: sends unseen bookings to the model API, one request at a time, and stores each
+booking's true outcome in the ground_truth table so the drift job can later compute model performance.
+The bookings come from the "live" half of the out-of-time test set; the other half is the drift job's
+reference.
 
 Examples (stack running with `docker compose up`):
     python -m monitoring.simulate_traffic --n 300 --rps 5            # normal traffic
@@ -23,7 +24,7 @@ from datetime import datetime, timezone
 import pandas as pd
 from sqlalchemy.engine import Engine
 
-from monitoring.bookings import inject_drift, load_test_set, row_to_request, true_label
+from monitoring.bookings import inject_drift, load_test_set, row_to_request, split_test_set, true_label
 from monitoring.db import DATABASE_URL, get_engine, save_ground_truth
 
 logger = logging.getLogger("simulator")
@@ -86,7 +87,8 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 
-    bookings = load_test_set().sample(n=args.n, random_state=args.seed)
+    _, live = split_test_set(load_test_set())
+    bookings = live.sample(n=args.n, random_state=args.seed)
     if args.drift:
         bookings = inject_drift(bookings, seed=args.seed)
     run_id = ("drift-" if args.drift else "normal-") + datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")

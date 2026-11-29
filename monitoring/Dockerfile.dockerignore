@@ -1,0 +1,16 @@
+# Files Docker does not copy when building the monitoring image (keeps it small and free of secrets)
+.git
+.github
+.env
+docs/
+mlruns/
+mlartifacts/
+mlflow.db
+predictions.db
+tests/
+frontend/
+infra/
+training/
+**/__pycache__
+.pytest_cache
+.ruff_cache

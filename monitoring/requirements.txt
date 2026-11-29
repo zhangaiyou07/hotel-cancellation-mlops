@@ -1,0 +1,2 @@
+# Extra packages for the monitoring service (on top of ../requirements.txt)
+evidently>=0.7,<0.8

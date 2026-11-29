@@ -205,21 +205,40 @@ The drift alert should use `share_drifted_columns`, e.g.
 
 ### Traffic simulator (`monitoring/simulate_traffic.py`)
 
-Sends **unseen** bookings (the out-of-time test set: arrivals from May 2017) to the model API one by one.
-Each request gets a `booking_id`; the true outcome `is_canceled` is never sent to the API but stored in
-`ground_truth`, so the drift job can compute ROC-AUC later.
+Sends **unseen** bookings to the model API one by one. They come from the out-of-time test period
+(arrivals from May 2017), split into two random halves: the simulator replays the *live* half, the drift
+job uses the other half as its *reference*. Each request gets a `booking_id`; the true outcome
+`is_canceled` is never sent to the API but stored in `ground_truth`, so the drift job can compute ROC-AUC.
 
-With the stack running (`docker compose up -d`), from the repo root:
+With the stack running (`docker compose up -d --build`), the simulator runs inside the monitoring image:
 
 ```bash
-export DATABASE_URL=postgresql+psycopg://<POSTGRES_USER>:<POSTGRES_PASSWORD>@localhost:5433/mlops  # values from .env
-python -m monitoring.simulate_traffic --n 300 --rps 5            # normal traffic
-python -m monitoring.simulate_traffic --n 300 --rps 5 --drift    # traffic with injected drift
+docker compose run --rm monitoring python -m monitoring.simulate_traffic --n 300 --rps 5          # normal traffic
+docker compose run --rm monitoring python -m monitoring.simulate_traffic --n 300 --rps 5 --drift  # injected drift
 ```
 
-`--drift` simulates a change in the booking population (e.g. a group-travel promotion booked far ahead):
-`lead_time` ×3, `adr` ×1.6, 60% of bookings from the *Groups* segment and 30% with a *Non Refund* deposit.
+`--drift` simulates a change in the booking population (a group-travel promotion booked far ahead):
+`lead_time` ×3, `adr` ×1.6, +1 adult, +2 week nights, 60% *Groups* segment, 50% *Transient-Party*
+customers, 50% via travel agents (*TA/TO*) and 30% *Non Refund* deposits.
 Values stay within the API's allowed ranges, so drifted bookings are still valid requests.
+
+### Drift job (`monitoring/drift_job.py`, service `monitoring`)
+
+Every 60 s the job takes the predictions logged in the last 5 minutes and:
+
+1. compares 19 input features with the reference using **Evidently** (`DataDriftTable`; with a reference
+   of more than 1,000 rows Evidently uses Wasserstein distance for numerical and Jensen-Shannon distance
+   for categorical features, threshold 0.1),
+2. joins `ground_truth` on `booking_id` and computes ROC-AUC / PR-AUC when labels are available,
+3. writes one row to `drift_metrics`. Above 30% drifted features it logs a `DRIFT ALERT` (same threshold
+   as the Grafana alert, which triggers retraining). Windows with fewer than 30 predictions are skipped.
+
+Logs: `docker compose logs -f monitoring`.
+
+**Why the reference is the test period, not the training data:** the training period (2015 – Apr 2017)
+already differs from May – Aug 2017 in about half of the features (summer season, growth of online
+bookings), so it would raise a drift alert all the time. With a reference from the period the champion
+was validated on, normal traffic stays around 5–10% drifted features and injected drift reaches ~45%.
 
 
 ---
