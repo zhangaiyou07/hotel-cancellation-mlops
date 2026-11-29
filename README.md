@@ -180,10 +180,19 @@ Dashboards are stored as JSON in `infra/grafana/dashboards/` and loaded automati
 |---|---|---|
 | System overview | Which Prometheus scrape targets are up | Prometheus |
 | Model API | API status, requests/s, p95 latency, server-error rate (5xx), invalid-input rate (4xx), predictions in range, request rate by status, p50/p95/p99 latency, risk-level mix, mean predicted cancellation probability | Prometheus (`/metrics` of the model API) |
+| Drift & model performance | Share of drifted features (latest + over time, with the 0.3 alert threshold), dataset-drift verdict, predictions per window, mean predicted probability per window, ROC-AUC / PR-AUC on labelled bookings, latest drift-job runs | PostgreSQL (`drift_metrics`, written by the Evidently drift job) |
 
 The risk-level mix and the mean predicted probability are **prediction-drift** signals: if incoming bookings change,
 the model's outputs shift before we have the true outcomes. Data drift on the input features is computed separately by
 Evidently (monitoring service).
+
+### Alerting (as code)
+
+`infra/grafana/provisioning/alerting/drift-alert.yml` defines the alert **Data drift detected**: it fires when the
+**last two** drift-job runs both found more than **30%** of the input features drifted (`share_drifted_columns > 0.3`),
+so one noisy window does not trigger it. The alert is linked to the *Share of drifted features over time* panel and
+appears under **Alerting → Alert rules** in Grafana. It is the trigger for retraining the model with the Prefect
+training flow.
 
 To change a dashboard: edit it in Grafana, use **Export → Export as JSON**, and replace the file in
 `infra/grafana/dashboards/` in a pull request.
