@@ -277,28 +277,44 @@ Published images: https://github.com/zhangaiyou07?tab=packages&repo_name=hotel-c
 5. CI (ruff + pytest) must pass before merging. We merge with a merge commit, never squash.
 6. No secrets in the repo: credentials live in a local `.env` (git-ignored) or in GitHub Actions secrets.
 
-## Dockerized Training Service
+## Dockerized Training Service and Prefect Orchestration
 
-The training pipeline can be executed inside a dedicated Docker container, without requiring a local Python or Conda environment.
+The training pipeline is orchestrated using Prefect 3 and runs inside a dedicated Docker container without requiring a local Python or Conda environment.
 
-### Build and Run
+### One-Command Startup
 
 ```bash
-docker compose --profile training build training
-docker compose --profile training run --rm training
+docker compose up -d --build
 ```
 
-The training service automatically:
+The training service automatically checks whether a champion model exists in the MLflow Model Registry.
 
-- Loads and preprocesses the historical hotel booking data.
-- Trains and evaluates the candidate models.
-- Logs experiment parameters, metrics, and models to the MLflow tracking server.
-- Registers the best-performing model and updates the `champion` alias.
+- If no champion exists, the Prefect flow trains and evaluates candidate models, logs experiments to MLflow, and registers the best-performing model.
+- If a champion already exists, the training service skips unnecessary retraining.
+- The API service waits for the training service to complete successfully before starting.
 
-The training service uses the internal Docker network to communicate with MLflow at `http://mlflow:5000`.
+### Manual Retraining
 
-The training profile enables on-demand execution without triggering model training during normal system startup.
+To force retraining, for example after a data drift alert:
+
+```bash
+docker compose run --rm training python -m training.flow
+```
+
+### MLflow Integration
+
+The training service communicates with the MLflow tracking server through the internal Docker network at `http://mlflow:5000`.
+
+Model parameters, evaluation metrics, and trained models are logged to MLflow. The selected model is registered as `hotel-cancellation-model` with the `champion` alias.
 
 ### Validation
 
-The containerized training pipeline was successfully tested on macOS (Apple Silicon). XGBoost Shallow achieved a ROC-AUC of 0.8525, matching the local training result to four decimal places.
+The containerized Prefect training flow was successfully tested on macOS (Apple Silicon).
+
+- Full training flow completed successfully.
+- Best model ROC-AUC: 0.8525.
+- Model registration and champion alias update succeeded.
+- Automatic training skip was verified when a champion already existed.
+- Docker Compose startup and API health checks passed in the existing environment.
+
+A clean-environment startup without an existing champion remains to be validated.

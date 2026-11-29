@@ -66,6 +66,8 @@ services:
         condition: service_healthy
       mlflow:
         condition: service_healthy
+      training:
+        condition: service_completed_successfully
     environment:
       MLFLOW_TRACKING_URI: http://mlflow:5000
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/mlops
@@ -128,12 +130,12 @@ services:
       context: .
       dockerfile: training/Dockerfile
     environment:
+      PREFECT_SERVER_ANALYTICS_ENABLED: "false"
       MLFLOW_TRACKING_URI: http://mlflow:5000
     depends_on:
       mlflow:
         condition: service_healthy
-    profiles:
-      - training
+    restart: "no"
 
 volumes:
   postgres-data:

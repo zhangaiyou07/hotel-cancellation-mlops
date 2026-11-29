@@ -13,7 +13,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY src/ ./src/
 COPY data/ ./data/
+COPY training/ ./training/
 
 ENV PYTHONUNBUFFERED=1
 
-CMD ["python", "-m", "src.train"]
+CMD ["python", "-m", "training.flow", "--only-if-missing"]
