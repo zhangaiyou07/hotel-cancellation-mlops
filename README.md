@@ -276,3 +276,29 @@ Published images: https://github.com/zhangaiyou07?tab=packages&repo_name=hotel-c
 4. A teammate who is not the author reviews it with real comments and approves it.
 5. CI (ruff + pytest) must pass before merging. We merge with a merge commit, never squash.
 6. No secrets in the repo: credentials live in a local `.env` (git-ignored) or in GitHub Actions secrets.
+
+## Dockerized Training Service
+
+The training pipeline can be executed inside a dedicated Docker container, without requiring a local Python or Conda environment.
+
+### Build and Run
+
+```bash
+docker compose --profile training build training
+docker compose --profile training run --rm training
+```
+
+The training service automatically:
+
+- Loads and preprocesses the historical hotel booking data.
+- Trains and evaluates the candidate models.
+- Logs experiment parameters, metrics, and models to the MLflow tracking server.
+- Registers the best-performing model and updates the `champion` alias.
+
+The training service uses the internal Docker network to communicate with MLflow at `http://mlflow:5000`.
+
+The training profile enables on-demand execution without triggering model training during normal system startup.
+
+### Validation
+
+The containerized training pipeline was successfully tested on macOS (Apple Silicon). XGBoost Shallow achieved a ROC-AUC of 0.8525, matching the local training result to four decimal places.
