@@ -167,6 +167,25 @@ alias points at the version the API will serve.
 
 ---
 
+## Monitoring dashboards (Grafana)
+
+Dashboards are stored as JSON in `infra/grafana/dashboards/` and loaded automatically when Grafana starts
+(dashboards as code). Open http://localhost:3000 → **Dashboards → Hotel MLOps**.
+
+| Dashboard | Panels | Source |
+|---|---|---|
+| System overview | Which Prometheus scrape targets are up | Prometheus |
+| Model API | API status, requests/s, p95 latency, server-error rate (5xx), invalid-input rate (4xx), predictions in range, request rate by status, p50/p95/p99 latency, risk-level mix, mean predicted cancellation probability | Prometheus (`/metrics` of the model API) |
+
+The risk-level mix and the mean predicted probability are **prediction-drift** signals: if incoming bookings change,
+the model's outputs shift before we have the true outcomes. Data drift on the input features is computed separately by
+Evidently (monitoring service).
+
+To change a dashboard: edit it in Grafana, use **Export → Export as JSON**, and replace the file in
+`infra/grafana/dashboards/` in a pull request.
+
+---
+
 ## CI/CD (GitHub Actions)
 
 | Workflow | Runs on | What it does |
