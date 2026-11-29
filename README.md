@@ -203,6 +203,25 @@ The monitoring tables are defined in `monitoring/db.py` and created automaticall
 The drift alert should use `share_drifted_columns`, e.g.
 `SELECT computed_at AS time, share_drifted_columns FROM drift_metrics ORDER BY computed_at`.
 
+### Traffic simulator (`monitoring/simulate_traffic.py`)
+
+Sends **unseen** bookings (the out-of-time test set: arrivals from May 2017) to the model API one by one.
+Each request gets a `booking_id`; the true outcome `is_canceled` is never sent to the API but stored in
+`ground_truth`, so the drift job can compute ROC-AUC later.
+
+With the stack running (`docker compose up -d`), from the repo root:
+
+```bash
+export DATABASE_URL=postgresql+psycopg://<POSTGRES_USER>:<POSTGRES_PASSWORD>@localhost:5433/mlops  # values from .env
+python -m monitoring.simulate_traffic --n 300 --rps 5            # normal traffic
+python -m monitoring.simulate_traffic --n 300 --rps 5 --drift    # traffic with injected drift
+```
+
+`--drift` simulates a change in the booking population (e.g. a group-travel promotion booked far ahead):
+`lead_time` ×3, `adr` ×1.6, 60% of bookings from the *Groups* segment and 30% with a *Non Refund* deposit.
+Values stay within the API's allowed ranges, so drifted bookings are still valid requests.
+
+
 ---
 
 ## CI/CD (GitHub Actions)
