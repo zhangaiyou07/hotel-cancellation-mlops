@@ -29,6 +29,9 @@ jobs:
           - name: mlflow
             context: infra/mlflow
             dockerfile: infra/mlflow/Dockerfile
+          - name: api
+            context: .
+            dockerfile: api/Dockerfile
     steps:
       - uses: actions/checkout@v4
 

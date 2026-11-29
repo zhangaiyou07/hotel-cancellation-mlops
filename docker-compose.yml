@@ -7,6 +7,7 @@
 #   MLflow      http://localhost:5001   (5000 is often taken by macOS AirPlay)
 #   Prometheus  http://localhost:9090
 #   Grafana     http://localhost:3000
+#   Model API   http://localhost:8000/docs
 #   PostgreSQL  localhost:5433          (5432 may already be used by a local Postgres)
 
 name: hotel-mlops
@@ -54,10 +55,24 @@ services:
       retries: 12
       start_period: 20s
 
+  # Model API (FastAPI): loads the @champion model from MLflow, logs every prediction to Postgres,
+  # exposes /metrics for Prometheus. Owner: Mo.
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/mlops
+    ports:
+      - "8000:8000"
+
   # --- Services added by teammates (each in their own PR) -------------------------------------------
-  # api:         Mo     -> build: {context: ., dockerfile: api/Dockerfile}, port 8000, needs
-  #                        MLFLOW_TRACKING_URI=http://mlflow:5000 and
-  #                        DATABASE_URL=postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/mlops
   # frontend:    Siyu   -> needs API_URL=http://api:8000
   # monitoring:  Cassie -> simulator + Evidently job, writes drift_metrics to the `mlops` database
   # training:    Zexi   -> Prefect flow, MLFLOW_TRACKING_URI=http://mlflow:5000

@@ -16,6 +16,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 # src/ is needed because the saved pipeline uses src.features.FeatureEngineer
 COPY src/ src/
 COPY api/ api/
+# Make the code readable by the non-root user, whatever permissions the files had on the build machine
+RUN chmod -R a+rX /app
 
 # Run as a normal user instead of root
 RUN useradd --create-home appuser
