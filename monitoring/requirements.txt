@@ -1,2 +1,4 @@
 # Extra packages for the monitoring service (on top of ../requirements.txt)
 evidently>=0.7,<0.8
+# Evidently 0.7 still imports pandas internals that were removed in pandas 3.0
+pandas>=2.0,<3
