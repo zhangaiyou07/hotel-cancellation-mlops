@@ -230,8 +230,9 @@ Every 60 s the job takes the predictions logged in the last 5 minutes and:
    of more than 1,000 rows Evidently uses Wasserstein distance for numerical and Jensen-Shannon distance
    for categorical features, threshold 0.1),
 2. joins `ground_truth` on `booking_id` and computes ROC-AUC / PR-AUC when labels are available,
-3. writes one row to `drift_metrics`. Above 30% drifted features it logs a `DRIFT ALERT` (same threshold
-   as the Grafana alert, which triggers retraining). Windows with fewer than 30 predictions are skipped.
+3. writes one row to `drift_metrics`. Above 30% drifted features it sets `dataset_drift = true` and logs a
+   `DRIFT ALERT` (same threshold as the Grafana alert, which triggers retraining). Windows with fewer than
+   30 predictions are skipped.
 
 Logs: `docker compose logs -f monitoring`.
 

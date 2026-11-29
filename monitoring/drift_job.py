@@ -119,7 +119,8 @@ def evidently_drift(reference: pd.DataFrame, current: pd.DataFrame) -> dict:
     return {
         "n_drifted_columns": len(drifted),
         "share_drifted_columns": share,
-        "dataset_drift": share >= 0.5,  # Evidently's default rule: at least half of the features drifted
+        # same threshold as the Grafana alert (Evidently's default of 50% would hide the injected drift)
+        "dataset_drift": share > ALERT_SHARE,
         "drifted_columns": drifted,
     }
 

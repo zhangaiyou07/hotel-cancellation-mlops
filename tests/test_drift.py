@@ -47,6 +47,7 @@ def test_normal_traffic_is_not_flagged(reference, halves):
     metrics = evidently_drift(reference, current)
     assert metrics["share_drifted_columns"] < ALERT_SHARE
     assert not should_retrain(metrics)
+    assert not metrics["dataset_drift"]
 
 
 def test_injected_drift_is_flagged_and_triggers_retraining(reference, halves):
@@ -55,6 +56,7 @@ def test_injected_drift_is_flagged_and_triggers_retraining(reference, halves):
     assert metrics["share_drifted_columns"] > ALERT_SHARE
     assert {"lead_time", "market_segment"} <= set(metrics["drifted_columns"])
     assert should_retrain(metrics)
+    assert metrics["dataset_drift"]
 
 
 def test_performance_needs_both_classes():
