@@ -128,6 +128,7 @@ docker compose down               # stop (add -v to also delete the databases)
 | MLflow | http://localhost:5001 | Experiment tracking and model registry (runs in Postgres, artifacts in a volume) |
 | Prometheus | http://localhost:9090 | Scrapes the model API's `/metrics` |
 | Grafana | http://localhost:3000 | Dashboards and alerts, provisioned from `infra/grafana` (dashboards as code) |
+| Model API | http://localhost:8000/docs | FastAPI service: `/predict`, `/health`, `/metrics`; loads `hotel-cancellation-model@champion` from MLflow and logs every prediction to Postgres |
 
 To log training runs to the MLflow server in Docker instead of the local `mlflow.db`:
 
@@ -136,7 +137,10 @@ MLFLOW_TRACKING_URI=http://localhost:5001 python -m src.train
 ```
 
 Ports 5001 and 5433 avoid clashes with macOS AirPlay (port 5000) and a locally installed Postgres (port 5432).
-The API, frontend, monitoring and training services are added to `docker-compose.yml` by their owners.
+The API needs a registered `@champion` model in this MLflow server: run the training command above once after the
+first `docker compose up`.
+
+![Model API dashboard under normal traffic](docs/images/grafana_api_normal.png)
 
 ---
 
