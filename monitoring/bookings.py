@@ -1,7 +1,6 @@
-"""Turns rows of the hotel dataset into API requests, and injects drift.
-
-Shared by the traffic simulator (what we send) and, later, the drift job (the training reference
-must be described with exactly the same fields as the live requests).
+"""Turns rows of the hotel dataset into API requests, splits the test period into reference and live
+traffic, and injects drift. Shared by the traffic simulator and the drift job, so the reference is
+described with exactly the same fields as the live requests.
 """
 from __future__ import annotations
 
@@ -35,11 +34,16 @@ def load_test_set(raw: pd.DataFrame | None = None) -> pd.DataFrame:
     return test.dropna(subset=["market_segment"]).reset_index(drop=True)  # required by the API
 
 
-def load_reference_set(raw: pd.DataFrame | None = None) -> pd.DataFrame:
-    """The training period, used by the drift job as the 'normal' distribution."""
-    raw = load_raw() if raw is None else raw
-    train, _ = temporal_split(basic_clean(raw))
-    return train.dropna(subset=["market_segment"]).reset_index(drop=True)
+def split_test_set(test: pd.DataFrame, seed: int = 0) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Split the test period into two random halves with the same distribution:
+    - reference: what "normal" traffic looks like, used by the drift job
+    - live: the bookings the simulator replays as production traffic
+    Why not the training data as reference? 2015 - Apr 2017 already differs from May - Aug 2017 in
+    about half of the features (summer season, growth of online bookings), so it would flag drift
+    all the time. The reference should describe the period the champion model was validated on."""
+    shuffled = test.sample(frac=1, random_state=seed).reset_index(drop=True)
+    half = len(shuffled) // 2
+    return shuffled.iloc[:half].reset_index(drop=True), shuffled.iloc[half:].reset_index(drop=True)
 
 
 def row_to_request(row: pd.Series) -> dict:
@@ -63,17 +67,23 @@ def row_to_request(row: pd.Series) -> dict:
 
 
 def inject_drift(df: pd.DataFrame, seed: int = 42) -> pd.DataFrame:
-    """Simulate a change in the booking population, e.g. a big group-travel promotion booked far ahead:
-    - bookings are made much earlier (lead_time x3)
-    - prices go up (adr x1.6)
-    - 60% of bookings come from the Groups segment, 30% have a non-refundable deposit
+    """Simulate a change in the booking population: a big group-travel promotion booked far ahead.
+    - bookings are made much earlier (lead_time x3) and prices go up (adr x1.6)
+    - bigger parties (+1 adult) staying longer (+2 week nights)
+    - 60% Groups segment, 50% Transient-Party customers, 50% through travel agents (TA/TO),
+      30% non-refundable deposits
     Values are clipped to the ranges the API accepts, so drifted bookings are still valid requests."""
     rng = np.random.default_rng(seed)
     drifted = df.copy()
+    n = len(drifted)
     drifted["lead_time"] = (drifted["lead_time"] * 3).clip(upper=800)
     drifted["adr"] = (drifted["adr"] * 1.6).clip(upper=999)
-    drifted.loc[rng.random(len(drifted)) < 0.6, "market_segment"] = "Groups"
-    drifted.loc[rng.random(len(drifted)) < 0.3, "deposit_type"] = "Non Refund"
+    drifted["adults"] = (drifted["adults"] + 1).clip(upper=60)
+    drifted["stays_in_week_nights"] = (drifted["stays_in_week_nights"] + 2).clip(upper=60)
+    drifted.loc[rng.random(n) < 0.6, "market_segment"] = "Groups"
+    drifted.loc[rng.random(n) < 0.5, "customer_type"] = "Transient-Party"
+    drifted.loc[rng.random(n) < 0.5, "distribution_channel"] = "TA/TO"
+    drifted.loc[rng.random(n) < 0.3, "deposit_type"] = "Non Refund"
     return drifted
 
 

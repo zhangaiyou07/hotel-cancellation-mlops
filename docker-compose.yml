@@ -74,9 +74,26 @@ services:
 
   # --- Services added by teammates (each in their own PR) -------------------------------------------
   # frontend:    Siyu   -> needs API_URL=http://api:8000
-  # monitoring:  Cassie -> simulator + Evidently job, writes drift_metrics to the `mlops` database
   # training:    Zexi   -> Prefect flow, MLFLOW_TRACKING_URI=http://mlflow:5000
   # ----------------------------------------------------------------------------------------------------
+
+  # Monitoring (Evidently drift job): every minute, compares the last 5 minutes of logged predictions with
+  # the reference data and writes one row to drift_metrics (read by Grafana). Owner: Cassie.
+  # The same image runs the traffic simulator:
+  #   docker compose run --rm monitoring python -m monitoring.simulate_traffic --n 300 --rps 5 [--drift]
+  monitoring:
+    build:
+      context: .
+      dockerfile: monitoring/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/mlops
+      API_URL: http://api:8000
+      DRIFT_INTERVAL_SECONDS: "60"
+      DRIFT_WINDOW_MINUTES: "5"
+    restart: unless-stopped
 
   # Scrapes the model API's /metrics endpoint (request count, latency, errors)
   prometheus:

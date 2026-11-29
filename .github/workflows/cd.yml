@@ -32,6 +32,9 @@ jobs:
           - name: api
             context: .
             dockerfile: api/Dockerfile
+          - name: monitoring
+            context: .
+            dockerfile: monitoring/Dockerfile
     steps:
       - uses: actions/checkout@v4
 
