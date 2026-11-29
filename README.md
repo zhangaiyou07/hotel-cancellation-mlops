@@ -184,6 +184,21 @@ Evidently (monitoring service).
 To change a dashboard: edit it in Grafana, use **Export → Export as JSON**, and replace the file in
 `infra/grafana/dashboards/` in a pull request.
 
+### Monitoring tables (PostgreSQL, `mlops` database)
+
+All three tables share `booking_id`, so predictions can be joined with their true outcome.
+The monitoring tables are defined in `monitoring/db.py` and created automatically on first connection.
+
+| Table | Written by | One row per | Key columns |
+|---|---|---|---|
+| `predictions` | Model API | prediction | `created_at`, `booking_id`, `cancel_probability`, `risk_level`, `features` (JSON) |
+| `ground_truth` | Traffic simulator | booking sent | `booking_id`, `is_canceled` (0/1), `recorded_at` |
+| `drift_metrics` | Evidently drift job | drift-job run | `computed_at`, `window_start`, `window_end`, `n_predictions`, `share_drifted_columns` (0–1), `dataset_drift`, `drifted_columns` (JSON list), `mean_cancel_probability`, `n_labeled`, `roc_auc`, `pr_auc` |
+
+`roc_auc` / `pr_auc` are empty when no true labels are available yet for the window (label delay).
+The drift alert should use `share_drifted_columns`, e.g.
+`SELECT computed_at AS time, share_drifted_columns FROM drift_metrics ORDER BY computed_at`.
+
 ---
 
 ## CI/CD (GitHub Actions)
