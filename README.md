@@ -93,6 +93,8 @@ flowchart LR
 conda create -n mlops python=3.11 -y
 conda activate mlops
 pip install -r requirements-dev.txt
+# macOS only: XGBoost needs the OpenMP runtime
+conda install -c conda-forge llvm-openmp -y
 
 # 2. lint + tests (same as CI)
 ruff check .
@@ -108,6 +110,33 @@ mlflow ui --backend-store-uri sqlite:///mlflow.db
 `python -m src.train` logs one run per candidate model (baseline, logistic regression, random forest, two
 XGBoost settings) with parameters and metrics. It then registers the best model as
 `hotel-cancellation-model` with the alias `champion`.
+
+---
+
+## Run the full stack (docker compose)
+
+```bash
+cp .env.example .env              # once: local passwords (git-ignored, never commit .env)
+docker compose up -d --build      # start everything
+docker compose ps                 # check that all services are Up / healthy
+docker compose down               # stop (add -v to also delete the databases)
+```
+
+| Service | URL on your computer | What it does |
+|---|---|---|
+| PostgreSQL | `localhost:5433` | `mlops` database (predictions, ground truth, drift metrics) and `mlflow` database |
+| MLflow | http://localhost:5001 | Experiment tracking and model registry (runs in Postgres, artifacts in a volume) |
+| Prometheus | http://localhost:9090 | Scrapes the model API's `/metrics` |
+| Grafana | http://localhost:3000 | Dashboards and alerts, provisioned from `infra/grafana` (dashboards as code) |
+
+To log training runs to the MLflow server in Docker instead of the local `mlflow.db`:
+
+```bash
+MLFLOW_TRACKING_URI=http://localhost:5001 python -m src.train
+```
+
+Ports 5001 and 5433 avoid clashes with macOS AirPlay (port 5000) and a locally installed Postgres (port 5432).
+The API, frontend, monitoring and training services are added to `docker-compose.yml` by their owners.
 
 ---
 
@@ -135,6 +164,40 @@ The best run is registered in the MLflow Model Registry as `hotel-cancellation-m
 alias points at the version the API will serve.
 
 ![MLflow model registry](docs/images/mlflow_registry.png)
+
+---
+
+## Monitoring dashboards (Grafana)
+
+Dashboards are stored as JSON in `infra/grafana/dashboards/` and loaded automatically when Grafana starts
+(dashboards as code). Open http://localhost:3000 → **Dashboards → Hotel MLOps**.
+
+| Dashboard | Panels | Source |
+|---|---|---|
+| System overview | Which Prometheus scrape targets are up | Prometheus |
+| Model API | API status, requests/s, p95 latency, server-error rate (5xx), invalid-input rate (4xx), predictions in range, request rate by status, p50/p95/p99 latency, risk-level mix, mean predicted cancellation probability | Prometheus (`/metrics` of the model API) |
+
+The risk-level mix and the mean predicted probability are **prediction-drift** signals: if incoming bookings change,
+the model's outputs shift before we have the true outcomes. Data drift on the input features is computed separately by
+Evidently (monitoring service).
+
+To change a dashboard: edit it in Grafana, use **Export → Export as JSON**, and replace the file in
+`infra/grafana/dashboards/` in a pull request.
+
+---
+
+## CI/CD (GitHub Actions)
+
+| Workflow | Runs on | What it does |
+|---|---|---|
+| `ci.yml` | every push and pull request | `ruff check .` (lint) and `pytest` (unit tests). Must pass before a PR can be merged. |
+| `cd.yml` | pull requests | Builds every Docker image (no push), so a broken Dockerfile is caught before merging. |
+| `cd.yml` | merge to `main` | Builds the images for `linux/amd64` and `linux/arm64` and publishes them to GitHub Container Registry as `ghcr.io/zhangaiyou07/hotel-mlops-<service>:latest` and `:sha-<commit>`. |
+
+Publishing uses the built-in `GITHUB_TOKEN`, so no extra accounts or secrets are needed. To publish a new
+service, add an entry (name, build context, Dockerfile) to the `matrix` in `.github/workflows/cd.yml`.
+
+Published images: https://github.com/zhangaiyou07?tab=packages&repo_name=hotel-cancellation-mlops
 
 ---
 
