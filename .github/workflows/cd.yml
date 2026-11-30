@@ -35,6 +35,9 @@ jobs:
           - name: monitoring
             context: .
             dockerfile: monitoring/Dockerfile
+          - name: frontend
+            context: frontend
+            dockerfile: frontend/Dockerfile
     steps:
       - uses: actions/checkout@v4
 
