@@ -76,7 +76,24 @@ services:
   # frontend:    Siyu   -> needs API_URL=http://api:8000
   # training:    Zexi   -> Prefect flow, MLFLOW_TRACKING_URI=http://mlflow:5000
   # ----------------------------------------------------------------------------------------------------
-
+    # Frontend web application. Owner: Siyu.
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      API_URL: http://api:8000
+    ports:
+      - "8501:8501"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
   # Monitoring (Evidently drift job): every minute, compares the last 5 minutes of logged predictions with
   # the reference data and writes one row to drift_metrics (read by Grafana). Owner: Cassie.
   # The same image runs the traffic simulator:

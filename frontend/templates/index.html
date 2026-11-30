@@ -1,0 +1,286 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>StayInsight | Hotel Cancellation Predictor</title>
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+
+<header class="navbar">
+    <div>
+        <h1>StayInsight</h1>
+        <p>Hotel Reservation Intelligence</p>
+    </div>
+    <span class="project-tag">MLOps | Group 8</span>
+</header>
+
+<main class="container">
+
+    <section class="page-heading">
+        <h2>Booking Cancellation Predictor</h2>
+        <p>Assess cancellation risk and understand the factors
+           behind each prediction.</p>
+    </section>
+
+    <div class="dashboard">
+
+        <section class="panel">
+
+            <h3>Booking Information</h3>
+            <p class="muted">Enter the reservation details below.</p>
+
+            <form method="POST" action="/">
+
+                <div class="form-group">
+                    <label for="hotel">Hotel Type</label>
+                    <select id="hotel" name="hotel" required>
+                        {% for hotel in hotel_types %}
+                        <option value="{{ hotel }}"
+                            {% if form_data.hotel == hotel %}selected{% endif %}>
+                            {{ hotel }}
+                        </option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="arrival_date">Arrival Date</label>
+                    <input type="date"
+                           id="arrival_date"
+                           name="arrival_date"
+                           value="{{ form_data.arrival_date }}"
+                           required>
+                </div>
+
+                <div class="form-row">
+
+                    <div class="form-group">
+                        <label for="lead_time">Lead Time (Days)</label>
+                        <input type="number"
+                               id="lead_time"
+                               name="lead_time"
+                               min="0"
+                               max="800"
+                               step="1"
+                               value="{{ form_data.lead_time }}"
+                               required>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="adr">Daily Rate (EUR)</label>
+                        <input type="number"
+                               id="adr"
+                               name="adr"
+                               min="0"
+                               max="999.99"
+                               step="0.01"
+                               value="{{ form_data.adr }}"
+                               required>
+                    </div>
+
+                </div>
+
+                <div class="form-group">
+                    <label for="deposit_type">Deposit Type</label>
+                    <select id="deposit_type" name="deposit_type" required>
+                        {% for deposit in deposit_types %}
+                        <option value="{{ deposit }}"
+                            {% if form_data.deposit_type == deposit %}selected{% endif %}>
+                            {{ deposit }}
+                        </option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="market_segment">Market Segment</label>
+                    <select id="market_segment" name="market_segment" required>
+                        {% for segment in market_segments %}
+                        <option value="{{ segment }}"
+                            {% if form_data.market_segment == segment %}selected{% endif %}>
+                            {{ segment }}
+                        </option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <button type="submit" class="predict-button">
+                    Predict Cancellation
+                </button>
+
+                <p class="form-note">
+                    Other booking features use the model API's default values.
+                </p>
+
+            </form>
+
+            {% if error %}
+            <div class="error-message" role="alert">
+                {{ error }}
+            </div>
+            {% endif %}
+
+        </section>
+
+        <section class="panel">
+
+            <h3>Prediction Results</h3>
+            <p class="muted">Individual booking risk assessment</p>
+
+            {% if result %}
+
+            <div class="prediction-summary">
+
+                <div class="probability-circle {{ result.risk_level }}"
+                     style="--probability: {{ result.probability }}%;">
+
+                    <div class="circle-content">
+                        <strong>
+                            {{ "%.1f"|format(result.probability) }}%
+                        </strong>
+                        <span>Cancellation probability</span>
+                    </div>
+
+                </div>
+
+                <span class="risk-badge {{ result.risk_level }}">
+                    {{ result.risk_level|capitalize }} Cancellation Risk
+                </span>
+
+            </div>
+
+            <div class="divider"></div>
+
+            <h3>Why This Prediction?</h3>
+            <p class="muted">Top contributing factors</p>
+
+            {% if result.top_factors %}
+
+                {% for factor in result.top_factors %}
+
+                <div class="factor">
+
+                    <div class="factor-header">
+
+                        <div>
+                            <strong>{{ factor.label }}</strong>
+
+                            <span class="factor-value">
+                                {% if factor.value is not none %}
+                                    {{ factor.value }}
+                                {% else %}
+                                    Not available
+                                {% endif %}
+                            </span>
+                        </div>
+
+                        <span class="factor-impact
+                            {% if factor.impact > 0 %}positive
+                            {% elif factor.impact < 0 %}negative
+                            {% else %}neutral{% endif %}">
+                            {{ "%+.2f"|format(factor.impact) }}
+                        </span>
+
+                    </div>
+
+                    <div class="factor-track">
+                        <div class="factor-bar
+                            {% if factor.impact > 0 %}positive
+                            {% elif factor.impact < 0 %}negative
+                            {% else %}neutral{% endif %}"
+                            style="width: {{ factor.width }}%;">
+                        </div>
+                    </div>
+
+                    <span class="factor-direction">
+                        {{ factor.direction }}
+                    </span>
+
+                </div>
+
+                {% endfor %}
+
+                <p class="explanation-note">
+                    Feature impacts are measured in log-odds,
+                    not percentage-point changes in probability.
+                    Positive values increase predicted cancellation risk;
+                    negative values decrease it.
+                </p>
+
+            {% else %}
+
+                <div class="information-box">
+                    Model explanations are currently unavailable.
+                    The prediction result is still valid.
+                </div>
+
+            {% endif %}
+
+            <div class="recommendation">
+
+                <h4>Suggested Action</h4>
+
+                {% if result.risk_level == "high" %}
+
+                <p>Consider confirming the reservation with the guest
+                   and reviewing room availability.</p>
+
+                {% elif result.risk_level == "medium" %}
+
+                <p>Monitor the reservation and consider sending
+                   a booking reminder.</p>
+
+                {% else %}
+
+                <p>Continue with standard reservation management.</p>
+
+                {% endif %}
+
+                <small>
+                    Decision support only. Staff should consider
+                    additional information before taking action.
+                </small>
+
+            </div>
+
+            <div class="model-info">
+
+                <p>Model version:
+                    {{ result.model_version or "Unavailable" }}
+                </p>
+
+                {% if result.booking_id %}
+                <p>Booking ID: {{ result.booking_id }}</p>
+                {% endif %}
+
+            </div>
+
+            {% else %}
+
+            <div class="empty-state">
+                <div class="empty-icon">&#9673;</div>
+                <h4>No Prediction Yet</h4>
+                <p>Enter booking information and click
+                   Predict Cancellation to view the results.</p>
+            </div>
+
+            {% endif %}
+
+        </section>
+
+    </div>
+
+</main>
+
+<footer>
+    <span>StayInsight | McGill MMA - INSY 684</span>
+    <span>Flask + FastAPI + MLflow</span>
+</footer>
+
+</body>
+</html>
