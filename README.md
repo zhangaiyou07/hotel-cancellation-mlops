@@ -7,13 +7,15 @@ API + frontend, and monitoring for drift.
 
 **Team:** Group 8
 
-| Member | GitHub | Responsibility | Feature branch |
+| Member | GitHub | What they built | PRs (feature branches) |
 |---|---|---|---|
-| Zijia Zhang | [@zhangaiyou07](https://github.com/zhangaiyou07) | Dashboards & alerts (Prometheus, Grafana), CD to GHCR, docker-compose integration | `feature/dashboards-cicd` |
-| Zexi Liu | [@zexisui](https://github.com/zexisui) | Training pipeline (Prefect), MLflow server, hyperparameter tuning, retraining | `feature/training-pipeline` |
-| Cassie Yang | [@cass1eoo](https://github.com/cass1eoo) | Monitoring: traffic simulator, drift injection, Evidently, prediction store | `feature/monitoring` |
-| Mo Zhou | [@MoZhou-vicky](https://github.com/MoZhou-vicky) | Model API (FastAPI), input validation, `/metrics`, integration test | `feature/model-api` |
-| Siyu Liu | [@Siyu-Liu123](https://github.com/Siyu-Liu123) | Frontend, explainability (SHAP), final presentation | `feature/frontend` |
+| Zijia Zhang | [@zhangaiyou07](https://github.com/zhangaiyou07) | Repo setup, CI, branch protection, MLflow training script; docker-compose stack (Postgres, MLflow server, Prometheus, Grafana, API integration); CD to GHCR; Grafana API and drift dashboards + drift alert (as code); README | #1, #2, #9, #10, #13, #16, #20, #24 (`feature/dashboards-cicd`, `feat/cd-ghcr`, `feat/compose-api`, `feat/grafana-api-dashboard`, `feat/grafana-drift-alert`, `docs/…`) |
+| Zexi Liu | [@zexisui](https://github.com/zexisui) | Prefect training flow, training container, one-command startup (API waits for a champion), retraining command | #6, #22 (`feature/training-pipeline`, `feat/prefect-flow`) |
+| Cassie Yang | [@cass1eoo](https://github.com/cass1eoo) | Monitoring tables (`ground_truth`, `drift_metrics`), traffic simulator with drift injection, Evidently drift job and monitoring service | #4, #17, #18, #19 (`feature/monitoring`, `feature/monitoring-tables`, `feature/traffic-simulator`, `feature/drift-job`) |
+| Mo Zhou | [@MoZhou-vicky](https://github.com/MoZhou-vicky) | Model API (FastAPI): input validation, loading the `@champion` model, `/metrics`, logging predictions to Postgres, Dockerfile + integration test, SHAP top factors | #3, #7, #8, #11, #12, #14, #15 (`feature/model-api`, `feature/api-*`: skeleton, load-model, metrics, prediction-log, docker, top-factors) |
+| Siyu Liu | [@Siyu-Liu123](https://github.com/Siyu-Liu123) | Flask frontend (form, risk display, SHAP reasons, error handling), its container and CD image; presentation | #5, #23 (`feature/frontend`) |
+
+Every PR was reviewed and approved by another member before merging (merge commits, no squash).
 
 ---
 
@@ -38,7 +40,7 @@ set overbooking levels and to contact high-risk guests early.
 flowchart TB
     subgraph TRAIN["Training · Prefect flow (training service)"]
         DATA[("data/hotel_bookings.csv")] --> FE_ENG["Clean + feature engineering<br/>src/features.py"]
-        FE_ENG --> FIT["Train 4 candidates + baseline<br/>src/train.py · training/flow.py"]
+        FE_ENG --> FIT["Train baseline + 4 candidate models<br/>src/train.py · training/flow.py"]
     end
 
     subgraph TRACK["MLflow server (mlflow service)"]
@@ -83,9 +85,11 @@ flowchart TB
 ```
 
 The solid arrows show what calls or feeds what. A user's request goes **Frontend → Model API → MLflow champion
-model**, and every prediction is logged to PostgreSQL, where the Evidently job compares it with the training-period
-reference data. The dashed arrow is the retraining path: when the drift alert fires, the Prefect training flow is
-run again (`docker compose run --rm training python -m training.flow`).
+model**, and every prediction is logged to PostgreSQL, where the Evidently job compares it with reference data: a held-out
+half of the out-of-time test period that the simulator never sends (see [Drift job](#drift-job-monitoringdrift_jobpy-service-monitoring)
+for why it is not the training period). The dashed arrow is the retraining path: when the drift alert fires, the
+Prefect training flow is re-run with `docker compose run --rm training python -m training.flow` (started by hand;
+see [Known limitations](#known-limitations-and-next-steps)).
 
 ---
 
@@ -100,7 +104,7 @@ run again (`docker compose run --rm training python -m training.flow`).
 ├── data/hotel_bookings.csv     ← raw dataset (Kaggle, CC BY 4.0)
 ├── src/                        ← cleaning, out-of-time split, feature engineering, training (from INSY 674)
 ├── training/                   ← Prefect training flow + Dockerfile
-├── api/                        ← FastAPI model service: /predict, /health, /metrics, SHAP top factors
+├── api/                        ← FastAPI model service: /predict, /health, /metrics, SHAP top factors (see Model API)
 ├── frontend/                   ← Flask web form that calls the API
 ├── monitoring/                 ← traffic simulator, Evidently drift job, monitoring tables
 ├── infra/
@@ -172,7 +176,7 @@ On a fresh start the **training** service trains and registers the champion mode
 and frontend start once it has finished. No manual step is needed.
 
 > **Docker memory:** give Docker Desktop at least **6–8 GB** of memory (Settings → Resources). With the default
-> limit, training the five candidate models in parallel with the other services can be killed (`exit 137`).
+> limit, training the baseline and the four candidate models in parallel with the other services can be killed (`exit 137`).
 
 ### Demo: normal traffic, then drift
 
@@ -195,6 +199,39 @@ docker compose down -v     # stop and delete databases, MLflow artifacts and Gra
 
 ---
 
+## Training pipeline (Prefect, `training` service)
+
+Training is orchestrated with **Prefect 3** (`training/flow.py`) and runs in its own container, so no local Python
+environment is needed. The flow has three tasks: load and split the data → train the baseline and each candidate
+model (one MLflow run each) → register the best model and move the `@champion` alias. Prefect starts a temporary local
+API inside the container, so no Prefect server or Prefect Cloud account is needed.
+
+### One-command startup
+
+On `docker compose up`, the `training` service runs `python -m training.flow --only-if-missing`:
+
+- if the MLflow registry has no champion yet, the flow trains, logs the runs to `http://mlflow:5000` and registers
+  the best model;
+- if a champion already exists, it skips training, so restarts stay fast;
+- the API (and therefore the frontend) starts only after the training service has finished successfully.
+
+**Validated on a clean environment** (`docker compose down -v && docker compose up -d --build` on macOS, Apple
+Silicon): the flow trained and registered the champion in about 85 s, then the API and frontend came up healthy
+with no manual step. This needs at least 6–8 GB of memory for Docker (see above).
+
+### Retraining
+
+To retrain by hand, for example after the drift alert fires:
+
+```bash
+docker compose run --rm training python -m training.flow
+docker compose restart api        # the API caches the model it loaded at start-up
+```
+
+This logs a new set of runs and moves `@champion` to the new best model; after the restart the API serves it.
+
+---
+
 ## Tools used
 
 | Tool | Role in this project |
@@ -211,6 +248,58 @@ docker compose down -v     # stop and delete databases, MLflow artifacts and Gra
 | **Prometheus** | Scrapes the API's `/metrics`: request count, latency, errors, predictions by risk level |
 | **Grafana** | Dashboards (API traffic, drift, model performance) and the drift alert, all provisioned from files in the repo |
 | **GitHub Actions** | CI: ruff + pytest + an integration test against the running API container on every PR. CD: builds images and publishes them to GitHub Container Registry on merge to `main` |
+
+---
+
+## Model API (FastAPI, `api` service)
+
+The API is the only component that touches the model: the frontend and the traffic simulator both call it over HTTP.
+On the first request it loads `hotel-cancellation-model@champion` from the MLflow registry and keeps it in memory.
+Interactive docs (Swagger UI): http://localhost:8000/docs.
+
+| Endpoint | What it does |
+|---|---|
+| `POST /predict` | Validates one booking, returns the cancellation probability, risk level, model version and the top 5 SHAP factors, and logs the prediction to the `predictions` table |
+| `GET /health` | Liveness check used by docker-compose and the integration test |
+| `GET /metrics` | Prometheus metrics: request count and latency per endpoint and status, predictions per risk level, distribution of predicted probabilities, failed prediction logs |
+
+**Request.** Only the information known when the booking is created. Six fields are required: `hotel`,
+`arrival_date`, `lead_time`, `adr`, `deposit_type` and `market_segment`. The others (stay length, guests, meal, country,
+customer type, …) default to the most common value in the training data, so a client can send a short form.
+`booking_id` is optional; the API generates one if it is missing.
+
+```bash
+curl -X POST http://localhost:8000/predict -H "Content-Type: application/json" -d '{
+  "booking_id": "demo-1", "hotel": "City Hotel", "arrival_date": "2017-06-10", "lead_time": 120,
+  "adr": 95.5, "deposit_type": "No Deposit", "market_segment": "Online TA"}'
+```
+
+**Response** (example):
+
+```json
+{
+  "booking_id": "demo-1",
+  "cancel_probability": 0.4199,
+  "risk_level": "medium",
+  "model_version": "1",
+  "top_factors": [
+    {"feature": "country", "value": "PRT", "impact": 0.9908},
+    {"feature": "agent", "value": "0", "impact": -0.683},
+    {"feature": "deposit_type", "value": "No Deposit", "impact": -0.4213},
+    {"feature": "lead_time", "value": 120, "impact": 0.2789},
+    {"feature": "market_segment", "value": "Online TA", "impact": 0.1771}
+  ]
+}
+```
+
+- **Risk level:** `low` below 0.3, `medium` from 0.3, `high` from 0.6.
+- **Top factors:** SHAP contributions in log-odds. A positive `impact` pushes towards a cancellation, a negative one
+  towards a kept booking. If the explanation fails, `top_factors` is empty and the prediction is still returned.
+- **Validation:** every field has a type and an allowed range or list of values (e.g. `lead_time` 0–800,
+  `adr` 0–1000), and unknown fields are rejected. Invalid input gets **422** with a message per field, for example
+  `"lead_time": "Input should be greater than or equal to 0"`.
+- **Robustness:** if no champion model can be loaded, `/predict` answers **503** with the reason instead of crashing.
+  If the database is down, the prediction is still returned and the failure is counted in `/metrics`.
 
 ---
 
@@ -274,8 +363,8 @@ Every training run is logged to MLflow with its parameters and metrics, evaluate
 **Why `xgboost_shallow`?** `src/train.py` registers the run with the highest test ROC-AUC. The two XGBoost
 models are within 0.002 of each other, which is within noise; the shallow one is also simpler (300 trees of
 depth 4 vs. 500 of depth 8), so it is faster to serve and less likely to overfit.
-*Known limitation:* selecting the model on the test set leaks a little information. The Prefect training
-pipeline will select on cross-validation within the training data and keep the test set for final evaluation.
+*Known limitation:* both `src/train.py` and the Prefect flow select the model on the test set, which leaks a little
+information into the choice (see [Known limitations](#known-limitations-and-next-steps)).
 
 ![MLflow runs](docs/images/mlflow_runs.png)
 
@@ -324,8 +413,7 @@ The monitoring tables are defined in `monitoring/db.py` and created automaticall
 | `drift_metrics` | Evidently drift job | drift-job run | `computed_at`, `window_start`, `window_end`, `n_predictions`, `share_drifted_columns` (0–1), `dataset_drift`, `drifted_columns` (JSON list), `mean_cancel_probability`, `n_labeled`, `roc_auc`, `pr_auc` |
 
 `roc_auc` / `pr_auc` are empty when no true labels are available yet for the window (label delay).
-The drift alert should use `share_drifted_columns`, e.g.
-`SELECT computed_at AS time, share_drifted_columns FROM drift_metrics ORDER BY computed_at`.
+Grafana's drift panels and the drift alert read `share_drifted_columns` from this table.
 
 ### Traffic simulator (`monitoring/simulate_traffic.py`)
 
@@ -372,7 +460,8 @@ was validated on, normal traffic stays around 5–10% drifted features and injec
 
 | Workflow | Runs on | What it does |
 |---|---|---|
-| `ci.yml` | every push and pull request | `ruff check .` (lint) and `pytest` (unit tests). Must pass before a PR can be merged. |
+| `ci.yml` · `lint-and-test` | every push and pull request | `ruff check .` (lint) and `pytest` (unit tests). Required to pass before a PR can be merged. |
+| `ci.yml` · `integration` | every push and pull request, after `lint-and-test` | Trains and registers a champion model, builds the API image, starts the container and runs `tests/integration` against it with real HTTP requests (health, prediction, bad input → 422, `/metrics`). Container logs are printed if it fails. |
 | `cd.yml` | pull requests | Builds every Docker image (no push), so a broken Dockerfile is caught before merging. |
 | `cd.yml` | merge to `main` | Builds the images for `linux/amd64` and `linux/arm64` and publishes them to GitHub Container Registry as `ghcr.io/zhangaiyou07/hotel-mlops-<service>:latest` and `:sha-<commit>`. |
 
@@ -383,55 +472,26 @@ Published images: https://github.com/zhangaiyou07?tab=packages&repo_name=hotel-c
 
 ---
 
+## Known limitations and next steps
+
+- **Model selection on the test set.** The candidate with the best out-of-time test ROC-AUC is registered, so the
+  test score is slightly optimistic. Next step: select with time-aware cross-validation on the training period and
+  keep the test set for the final evaluation only.
+- **Retraining is started by hand.** The drift alert fires in Grafana, but no contact point calls the training flow
+  yet; retraining is one command (`docker compose run --rm training python -m training.flow`). Next step: a Grafana
+  webhook contact point that triggers a Prefect deployment.
+- **Not done yet:** hyperparameter search (e.g. Optuna) and a fairness check across customer types.
+- **Resources:** the full stack needs about 6–8 GB of memory for Docker.
+
+---
+
 ## How we work (Git workflow)
 
 1. `main` is protected: no direct pushes. Every change goes through a pull request.
 2. One branch per change, named by type: `feature/…`, `fix/…`, `docs/…`.
 3. The PR description says **what changed** and **how it was tested**.
 4. A teammate who is not the author reviews it with real comments and approves it.
-5. CI (ruff + pytest) must pass before merging. We merge with a merge commit, never squash.
+5. CI (lint, unit tests and the API-container integration test) must pass before merging. We merge with a merge commit, never squash.
 6. No secrets in the repo: credentials live in a local `.env` (git-ignored) or in GitHub Actions secrets.
 
 ---
-
-## Training pipeline (Prefect, `training` service)
-
-The training pipeline is orchestrated using Prefect 3 and runs inside a dedicated Docker container without requiring a local Python or Conda environment.
-
-### One-Command Startup
-
-```bash
-docker compose up -d --build
-```
-
-The training service automatically checks whether a champion model exists in the MLflow Model Registry.
-
-- If no champion exists, the Prefect flow trains and evaluates candidate models, logs experiments to MLflow, and registers the best-performing model.
-- If a champion already exists, the training service skips unnecessary retraining.
-- The API service waits for the training service to complete successfully before starting.
-
-### Manual Retraining
-
-To force retraining, for example after a data drift alert:
-
-```bash
-docker compose run --rm training python -m training.flow
-```
-
-### MLflow Integration
-
-The training service communicates with the MLflow tracking server through the internal Docker network at `http://mlflow:5000`.
-
-Model parameters, evaluation metrics, and trained models are logged to MLflow. The selected model is registered as `hotel-cancellation-model` with the `champion` alias.
-
-### Validation
-
-The containerized Prefect training flow was successfully tested on macOS (Apple Silicon).
-
-- Full training flow completed successfully.
-- Best model ROC-AUC: 0.8525.
-- Model registration and champion alias update succeeded.
-- Automatic training skip was verified when a champion already existed.
-- Docker Compose startup and API health checks passed in the existing environment.
-
-A clean-environment startup without an existing champion remains to be validated.
