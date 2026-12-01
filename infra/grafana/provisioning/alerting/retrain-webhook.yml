@@ -1,0 +1,28 @@
+# Grafana contact point + notification policy as code (loaded at start-up from /etc/grafana/provisioning/alerting).
+# When the drift alert fires, Grafana POSTs the alert as JSON to the `retrainer` service, which starts the
+# Prefect training flow (see training/ and the "Training pipeline" section of the README).
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: retrain-webhook
+    receivers:
+      - uid: retrain-webhook
+        type: webhook
+        settings:
+          url: http://retrainer:8000/retrain
+          httpMethod: POST
+        # only the "firing" notification triggers retraining; "resolved" must not start another run
+        disableResolveMessage: true
+
+policies:
+  - orgId: 1
+    receiver: retrain-webhook
+    group_by: ["alertname"]
+    group_wait: 30s          # wait a little after the alert fires, then send one notification
+    group_interval: 5m
+    repeat_interval: 4h      # while drift persists, ask for retraining again at most every 4 hours
+    routes:
+      - receiver: retrain-webhook
+        object_matchers:
+          - ["action", "=", "retrain"]
