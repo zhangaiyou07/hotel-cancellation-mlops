@@ -49,15 +49,29 @@ jobs:
 
       - name: Start the API container
         run: |
-          docker run -d --name api -p 8000:8000 --user "$(id -u):$(id -g)" \
+          docker network create hotel-ci
+          docker run -d --name api --network hotel-ci -p 8000:8000 --user "$(id -u):$(id -g)" \
             -v "$PWD:$PWD" -e MLFLOW_TRACKING_URI="sqlite:///$PWD/mlflow.db" hotel-api
           for i in $(seq 1 30); do curl -sf http://localhost:8000/health && break; sleep 2; done
+
+      - name: Build the frontend image
+        run: docker build -t hotel-frontend frontend
+
+      - name: Start the frontend container
+        run: |
+          docker run -d --name frontend --network hotel-ci -p 8501:8501 \
+            -e API_URL=http://api:8000 hotel-frontend
+          for i in $(seq 1 30); do curl -sf http://localhost:8501/health && break; sleep 2; done
+          curl -fsS http://localhost:8501/health
 
       - name: Integration test
         run: pytest -v tests/integration
         env:
           API_URL: http://localhost:8000
+          FRONTEND_URL: http://localhost:8501
 
       - name: Show container logs if something failed
         if: failure()
-        run: docker logs api
+        run: |
+          docker logs api || true
+          docker logs frontend || true
