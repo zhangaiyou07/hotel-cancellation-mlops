@@ -9,8 +9,8 @@ API + frontend, and monitoring for drift.
 
 | Member | GitHub | What they built | PRs (feature branches) |
 |---|---|---|---|
-| Zijia Zhang | [@zhangaiyou07](https://github.com/zhangaiyou07) | Repo setup, CI, branch protection, MLflow training script; docker-compose stack (Postgres, MLflow server, Prometheus, Grafana, API integration); CD to GHCR; Grafana API and drift dashboards + drift alert (as code); README | #1, #2, #9, #10, #13, #16, #20, #24 (`feature/dashboards-cicd`, `feat/cd-ghcr`, `feat/compose-api`, `feat/grafana-api-dashboard`, `feat/grafana-drift-alert`, `docs/…`) |
-| Zexi Liu | [@zexisui](https://github.com/zexisui) | Prefect training flow, training container, one-command startup (API waits for a champion), retraining command | #6, #22 (`feature/training-pipeline`, `feat/prefect-flow`) |
+| Zijia Zhang | [@zhangaiyou07](https://github.com/zhangaiyou07) | Repo setup, CI, branch protection, MLflow training script; docker-compose stack (Postgres, MLflow server, Prometheus, Grafana, API integration); CD to GHCR; Grafana API and drift dashboards + drift alert and retraining webhook (as code); README | #1, #2, #9, #10, #13, #16, #20, #24, #25, #26 (`feature/dashboards-cicd`, `feat/cd-ghcr`, `feat/compose-api`, `feat/grafana-api-dashboard`, `feat/grafana-drift-alert`, `feat/grafana-retrain-webhook`, `docs/…`) |
+| Zexi Liu | [@zexisui](https://github.com/zexisui) | Prefect training flow, training container, one-command startup (API waits for a champion), retrainer service (drift alert → automatic retraining) + tests | #6, #22, #27 (`feature/training-pipeline`, `feat/prefect-flow`, `feat/automatic-retraining`) |
 | Cassie Yang | [@cass1eoo](https://github.com/cass1eoo) | Monitoring tables (`ground_truth`, `drift_metrics`), traffic simulator with drift injection, Evidently drift job and monitoring service | #4, #17, #18, #19 (`feature/monitoring`, `feature/monitoring-tables`, `feature/traffic-simulator`, `feature/drift-job`) |
 | Mo Zhou | [@MoZhou-vicky](https://github.com/MoZhou-vicky) | Model API (FastAPI): input validation, loading the `@champion` model, `/metrics`, logging predictions to Postgres, Dockerfile + integration test, SHAP top factors | #3, #7, #8, #11, #12, #14, #15 (`feature/model-api`, `feature/api-*`: skeleton, load-model, metrics, prediction-log, docker, top-factors) |
 | Siyu Liu | [@Siyu-Liu123](https://github.com/Siyu-Liu123) | Flask frontend (form, risk display, SHAP reasons, error handling), its container and CD image; presentation | #5, #23 (`feature/frontend`) |
@@ -76,7 +76,8 @@ flowchart TB
     API -->|"/metrics"| PROM["Prometheus"]
     PROM --> GRAF["Grafana dashboards + alert<br/>(provisioned as code)"]
     DM --> GRAF
-    GRAF -.->|"drift alert → retrain"| FIT
+    GRAF -.->|"drift alert (webhook)"| RETR["Retrainer · FastAPI<br/>(retrainer service)"]
+    RETR -.->|"re-runs the training flow"| FIT
 
     subgraph GHA["GitHub Actions"]
         CI["CI: ruff + pytest + integration test<br/>on every push / PR"]
@@ -87,9 +88,9 @@ flowchart TB
 The solid arrows show what calls or feeds what. A user's request goes **Frontend → Model API → MLflow champion
 model**, and every prediction is logged to PostgreSQL, where the Evidently job compares it with reference data: a held-out
 half of the out-of-time test period that the simulator never sends (see [Drift job](#drift-job-monitoringdrift_jobpy-service-monitoring)
-for why it is not the training period). The dashed arrow is the retraining path: when the drift alert fires, the
-Prefect training flow is re-run with `docker compose run --rm training python -m training.flow` (started by hand;
-see [Known limitations](#known-limitations-and-next-steps)).
+for why it is not the training period). The dashed arrows are the retraining path: when the drift alert fires, Grafana sends a webhook to the
+`retrainer` service, which re-runs the Prefect training flow and moves `@champion` to the new best model, with no
+manual step (see [Retraining](#retraining)).
 
 ---
 
@@ -103,7 +104,7 @@ see [Known limitations](#known-limitations-and-next-steps)).
 │   └── cd.yml                  ← build images on PRs, publish to GHCR on merge to main
 ├── data/hotel_bookings.csv     ← raw dataset (Kaggle, CC BY 4.0)
 ├── src/                        ← cleaning, out-of-time split, feature engineering, training (from INSY 674)
-├── training/                   ← Prefect training flow + Dockerfile
+├── training/                   ← Prefect training flow, retrainer webhook service, Dockerfile
 ├── api/                        ← FastAPI model service: /predict, /health, /metrics, SHAP top factors (see Model API)
 ├── frontend/                   ← Flask web form that calls the API
 ├── monitoring/                 ← traffic simulator, Evidently drift job, monitoring tables
@@ -163,6 +164,7 @@ docker compose down               # stop (add -v to also delete the databases)
 | Model API | http://localhost:8000/docs | FastAPI service: `/predict`, `/health`, `/metrics`; loads `hotel-cancellation-model@champion` from MLflow and logs every prediction to Postgres |
 | **Frontend** | **http://localhost:8501** | Web form for one booking: shows the cancellation probability, risk level and the top reasons (SHAP) |
 | Training | (runs once, then exits) | Prefect flow: trains the candidates and registers the champion if none exists yet; the API waits for it |
+| Retrainer | (internal, port 8000) | Receives the Grafana drift alert (`POST /retrain`) and re-runs the Prefect training flow in the background |
 | Monitoring | (background) | Evidently drift job every 60 s; the same image runs the traffic simulator |
 
 To log training runs to the MLflow server in Docker instead of the local `mlflow.db`:
@@ -188,7 +190,9 @@ docker compose run --rm monitoring python -m monitoring.simulate_traffic --n 900
 ```
 
 After a couple of minutes the drift dashboard turns red and the **Data drift detected** alert fires (see
-[Monitoring: normal traffic vs. injected drift](#monitoring-normal-traffic-vs-injected-drift)).
+[Monitoring: normal traffic vs. injected drift](#monitoring-normal-traffic-vs-injected-drift)). About 30 s later
+Grafana calls the retrainer, which trains and registers a new model version; follow it with
+`docker compose logs -f retrainer` (see [Retraining](#retraining)).
 
 ### Teardown
 
@@ -221,9 +225,27 @@ with no manual step. This needs at least 6–8 GB of memory for Docker (see abov
 
 ### Retraining
 
-Once the Grafana webhook is configured, firing drift alerts automatically trigger the Prefect training flow through the `retrainer` service. Concurrent retraining runs are prevented.
+Retraining is **automatic**. When the drift alert fires, Grafana sends it to the `retrainer` service
+(`training/retrainer.py`, FastAPI, same image as `training`) at `POST http://retrainer:8000/retrain`. The retrainer
+answers 202 at once and runs the Prefect training flow in the background: it trains the candidates again, registers a
+new model version and moves `@champion` to it. It ignores *resolved* alerts and does not start a second run while one
+is running (`tests/test_retrainer.py` checks all three cases with the flow mocked).
 
-To retrain by hand, for example after the drift alert fires:
+**Validated end to end** (clean `docker compose down -v && up -d --build`, then the drift demo): the alert fired,
+Grafana called the retrainer, the flow trained four candidates and registered **Version 2** as the new champion
+in about 75 s.
+
+![Drift alert firing](docs/images/grafana_alert_history.png)
+![Retrainer logs: the alert starts the Prefect training flow](docs/images/retrainer_logs.png)
+![MLflow registry: Version 2 registered by the retrainer is the new champion](docs/images/mlflow_registry_v2.png)
+
+The API keeps the model it loaded at start-up, so restart it to serve the new champion:
+
+```bash
+docker compose restart api
+```
+
+To retrain by hand instead:
 
 ```bash
 docker compose run --rm training python -m training.flow
@@ -327,8 +349,8 @@ under the 0.3 alert threshold, and ROC-AUC on the labelled bookings is **0.83**,
 
 **After injecting drift** (900 bookings with `--drift`), the share of drifted features jumps to **47–53%** in
 every run (`adr`, `adults`, `lead_time`, `market_segment`, `deposit_type`, …), Evidently flags dataset drift,
-ROC-AUC on labelled bookings drops from 0.83 to **0.70**, and the **Data drift detected** alert fires. It is the
-trigger for retraining with the Prefect flow.
+ROC-AUC on labelled bookings drops from 0.83 to **0.70**, and the **Data drift detected** alert fires. Grafana
+sends it to the retrainer, which retrains the model automatically (see [Retraining](#retraining)).
 
 ![Drift dashboard after injecting drift](docs/images/grafana_drift_after.png)
 ![Drift alert firing](docs/images/grafana_alert_firing.png)
@@ -346,6 +368,7 @@ trigger for retraining with the Prefect flow.
 | Model vs. baseline | `test_model_beats_naive_baseline` |
 | Sensible predictions | `test_predictions_are_valid_probabilities`, `test_non_refundable_deposit_raises_cancel_probability` |
 | Drift / alert logic | `test_injected_drift_is_flagged_and_triggers_retraining`, `test_normal_traffic_is_not_flagged` |
+| Retraining trigger | `tests/test_retrainer.py`: firing alert starts the flow, resolved alert ignored, no second run while one is running |
 | Integration | `tests/integration/test_api_container.py`: health, real prediction, bad input → 422, `/metrics` |
 
 ---
