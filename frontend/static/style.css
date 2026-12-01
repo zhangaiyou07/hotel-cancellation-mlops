@@ -439,3 +439,50 @@ footer {
         gap: 5px;
     }
 }
+
+/* Default booking assumptions */
+
+.default-assumptions {
+    margin-top: 14px;
+    padding: 14px;
+    border: 1px solid #dbe4ee;
+    border-radius: 8px;
+    background: #f8fafc;
+    font-size: 13px;
+}
+
+.default-assumptions summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: #173b60;
+}
+
+.default-assumptions summary:hover {
+    text-decoration: underline;
+}
+
+.assumption-note {
+    margin: 12px 0;
+    color: #64748b;
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.assumption-list {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px 12px;
+    margin: 12px 0;
+}
+
+.assumption-list dt {
+    color: #64748b;
+}
+
+.assumption-list dd {
+    margin: 0;
+    color: #173b60;
+    font-weight: 500;
+    text-align: right;
+    overflow-wrap: anywhere;
+}

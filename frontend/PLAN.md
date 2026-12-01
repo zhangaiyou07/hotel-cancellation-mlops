@@ -1,50 +1,68 @@
-# Frontend Plan
+\# Frontend Plan
 
 
 
-**Owner:** Siyu Liu (@Siyu-Liu123)
+\*\*Owner:\*\* Siyu Liu (@Siyu-Liu123)
 
 
 
-## Goal
+\## Goal
 
 
 
-Build a user-friendly hotel cancellation prediction interface.
+Build a user-friendly hotel cancellation prediction interface that supports informed reservation management decisions.
 
 
 
-## Tasks
+\## Implemented Tasks
 
 
 
-- Build a web interface using Flask and HTML.
+\- Build a web interface using Flask, HTML, and CSS.
 
-- Collect booking information, including hotel type, arrival date, lead time, deposit type, market segment, and ADR. Align all fields with the API input schema.
+\- Collect booking information, including hotel type, arrival date, lead time, deposit type, market segment, and ADR. Align all fields with the API input schema.
 
-- Send booking information to the prediction API and display the cancellation probability and risk level.
+\- Send booking information to the prediction API and display the cancellation probability and risk level.
 
-- Coordinate with the API developer to return the top 3 SHAP factors through the /predict endpoint. The frontend will display these explanations without loading the model.
+\- Display up to five contributing factors returned by the /predict endpoint, including their direction and magnitude, without loading the model directly.
 
-- Configure the API address through the API_URL environment variable.
+\- Provide suggested actions based on the predicted risk level.
 
-- Handle invalid inputs and API failures with user-friendly error messages.
+\- Configure the API address through the API\_URL environment variable.
 
-- Add a test to verify error handling when an API call fails.
+\- Handle invalid inputs, API failures, and timeouts with user-friendly error messages.
 
-- Containerize the frontend as a separate Docker service.
+\- Add eight automated frontend unit tests.
 
-- Prepare the final presentation if required.
+\- Containerize the frontend as a separate Docker service using Gunicorn.
 
-
-
-## Integration
+\- Integrate the frontend into Docker Compose and the CD pipeline.
 
 
 
-- Proposed Docker service name: frontend.
+\## Final Improvements
 
-- Proposed frontend port: 8501.
 
-- Confirm the API URL, input schema, and SHAP output format with teammates.
+
+\- Display default booking assumptions to improve prediction transparency.
+
+\- Add frontend integration tests using the real prediction API.
+
+\- Include frontend integration tests in the CI pipeline.
+
+
+
+\## Integration
+
+
+
+\- Docker service name: frontend.
+
+\- Frontend port: 8501.
+
+\- Docker API URL: http://api:8000.
+
+\- Prediction endpoint: POST /predict.
+
+\- Health check endpoint: GET /health.
 
