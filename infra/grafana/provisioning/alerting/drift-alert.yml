@@ -47,11 +47,12 @@ groups:
         labels:
           severity: warning
           team: hotel-mlops
+          action: retrain        # routed to the retrain-webhook contact point (retrain-webhook.yml)
         annotations:
           summary: Input data drift in the last two monitoring windows
           description: >-
-            More than 30% of the model's input features drifted from the training data in two consecutive
-            Evidently runs. Check the "Drift & model performance" dashboard and consider retraining
-            (Prefect training flow).
+            More than 30% of the model's input features drifted from the reference data in two consecutive
+            Evidently runs. Grafana sends this alert to the retrainer service, which starts the Prefect
+            training flow. Check the "Drift & model performance" dashboard.
           __dashboardUid__: hotel-drift
           __panelId__: "5"
