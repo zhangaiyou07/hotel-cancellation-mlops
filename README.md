@@ -395,8 +395,14 @@ Evidently (monitoring service).
 `infra/grafana/provisioning/alerting/drift-alert.yml` defines the alert **Data drift detected**: it fires when the
 **last two** drift-job runs both found more than **30%** of the input features drifted (`share_drifted_columns > 0.3`),
 so one noisy window does not trigger it. The alert is linked to the *Share of drifted features over time* panel and
-appears under **Alerting → Alert rules** in Grafana. It is the trigger for retraining the model with the Prefect
-training flow.
+appears under **Alerting → Alert rules** in Grafana.
+
+**Alert → retraining.** `infra/grafana/provisioning/alerting/retrain-webhook.yml` defines a **webhook contact
+point** and the **notification policy**: when the alert fires, Grafana sends it as JSON to
+`POST http://retrainer:8000/retrain`, the service that starts the Prefect training flow. The policy waits 30 s after
+the alert fires, repeats at most every 4 hours while drift persists, and does not send the *resolved* message, so
+recovery from drift never starts a training run. The contact point and policy appear under **Alerting → Contact
+points / Notification policies** (marked *Provisioned*).
 
 To change a dashboard: edit it in Grafana, use **Export → Export as JSON**, and replace the file in
 `infra/grafana/dashboards/` in a pull request.
