@@ -221,6 +221,8 @@ with no manual step. This needs at least 6–8 GB of memory for Docker (see abov
 
 ### Retraining
 
+Once the Grafana webhook is configured, firing drift alerts automatically trigger the Prefect training flow through the `retrainer` service. Concurrent retraining runs are prevented.
+
 To retrain by hand, for example after the drift alert fires:
 
 ```bash
@@ -477,9 +479,7 @@ Published images: https://github.com/zhangaiyou07?tab=packages&repo_name=hotel-c
 - **Model selection on the test set.** The candidate with the best out-of-time test ROC-AUC is registered, so the
   test score is slightly optimistic. Next step: select with time-aware cross-validation on the training period and
   keep the test set for the final evaluation only.
-- **Retraining is started by hand.** The drift alert fires in Grafana, but no contact point calls the training flow
-  yet; retraining is one command (`docker compose run --rm training python -m training.flow`). Next step: a Grafana
-  webhook contact point that triggers a Prefect deployment.
+- **Model refresh requires an API restart.** After retraining registers a new `@champion`, the API must be restarted to load the updated model because the model is cached.
 - **Not done yet:** hyperparameter search (e.g. Optuna) and a fairness check across customer types.
 - **Resources:** the full stack needs about 6–8 GB of memory for Docker.
 
