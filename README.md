@@ -9,11 +9,11 @@ API + frontend, and monitoring for drift.
 
 | Member | GitHub | What they built | PRs (feature branches) |
 |---|---|---|---|
-| Zijia Zhang | [@zhangaiyou07](https://github.com/zhangaiyou07) | Repo setup, CI, branch protection, MLflow training script; docker-compose stack (Postgres, MLflow server, Prometheus, Grafana, API integration); CD to GHCR; Grafana API and drift dashboards + drift alert and retraining webhook (as code); README | #1, #2, #9, #10, #13, #16, #20, #24, #25, #26 (`feature/dashboards-cicd`, `feat/cd-ghcr`, `feat/compose-api`, `feat/grafana-api-dashboard`, `feat/grafana-drift-alert`, `feat/grafana-retrain-webhook`, `docs/…`) |
+| Zijia Zhang | [@zhangaiyou07](https://github.com/zhangaiyou07) | Repo setup, CI, branch protection, MLflow training script; docker-compose stack (Postgres, MLflow server, Prometheus, Grafana, API integration); CD to GHCR; Grafana API and drift dashboards + drift alert and retraining webhook (as code); README | #1, #2, #9, #10, #13, #16, #20, #24, #25, #26, #29 (`feature/dashboards-cicd`, `feat/cd-ghcr`, `feat/compose-api`, `feat/grafana-api-dashboard`, `feat/grafana-drift-alert`, `feat/grafana-retrain-webhook`, `docs/…`) |
 | Zexi Liu | [@zexisui](https://github.com/zexisui) | Prefect training flow, training container, one-command startup (API waits for a champion), retrainer service (drift alert → automatic retraining) + tests | #6, #22, #27 (`feature/training-pipeline`, `feat/prefect-flow`, `feat/automatic-retraining`) |
 | Cassie Yang | [@cass1eoo](https://github.com/cass1eoo) | Monitoring tables (`ground_truth`, `drift_metrics`), traffic simulator with drift injection, Evidently drift job and monitoring service | #4, #17, #18, #19 (`feature/monitoring`, `feature/monitoring-tables`, `feature/traffic-simulator`, `feature/drift-job`) |
 | Mo Zhou | [@MoZhou-vicky](https://github.com/MoZhou-vicky) | Model API (FastAPI): input validation, loading the `@champion` model, `/metrics`, logging predictions to Postgres, Dockerfile + integration test, SHAP top factors | #3, #7, #8, #11, #12, #14, #15 (`feature/model-api`, `feature/api-*`: skeleton, load-model, metrics, prediction-log, docker, top-factors) |
-| Siyu Liu | [@Siyu-Liu123](https://github.com/Siyu-Liu123) | Flask frontend (form, risk display, SHAP reasons, error handling), its container and CD image; presentation | #5, #23 (`feature/frontend`) |
+| Siyu Liu | [@Siyu-Liu123](https://github.com/Siyu-Liu123) | Flask frontend (form, risk display, SHAP reasons, error handling), its container and CD image, default-assumptions panel, frontend container integration tests; presentation | #5, #23, #28 (`feature/frontend`, `feat/frontend-polish`) |
 
 Every PR was reviewed and approved by another member before merging (merge commits, no squash).
 
@@ -113,7 +113,7 @@ manual step (see [Retraining](#retraining)).
 │   ├── postgres/               ← database init script
 │   ├── prometheus/             ← scrape config
 │   └── grafana/                ← data sources, dashboards and alert rule (as code)
-├── tests/                      ← unit tests + tests/integration (API container)
+├── tests/                      ← unit tests + tests/integration (API and frontend containers)
 └── docs/images/                ← screenshots used in this README
 ```
 
@@ -331,7 +331,9 @@ curl -X POST http://localhost:8000/predict -H "Content-Type: application/json" -
 
 Open http://localhost:8501, fill in a booking and press predict. The page calls `POST /predict` on the model API
 (never the model directly) and shows the cancellation probability, the risk level and the top 5 factors pushing
-the prediction up or down. Invalid input, API errors and timeouts are shown as readable messages.
+the prediction up or down. Invalid input, API errors and timeouts are shown as readable messages. A collapsible
+**View default booking assumptions** section lists the API defaults used for the fields the form does not ask for
+(for example country = Portugal), so the user knows what the prediction assumes.
 
 ![Frontend](docs/images/frontend.png)
 
@@ -369,7 +371,7 @@ sends it to the retrainer, which retrains the model automatically (see [Retraini
 | Sensible predictions | `test_predictions_are_valid_probabilities`, `test_non_refundable_deposit_raises_cancel_probability` |
 | Drift / alert logic | `test_injected_drift_is_flagged_and_triggers_retraining`, `test_normal_traffic_is_not_flagged` |
 | Retraining trigger | `tests/test_retrainer.py`: firing alert starts the flow, resolved alert ignored, no second run while one is running |
-| Integration | `tests/integration/test_api_container.py`: health, real prediction, bad input → 422, `/metrics` |
+| Integration | `tests/integration/test_api_container.py`: health, real prediction, bad input → 422, `/metrics`; `tests/integration/test_frontend_container.py`: frontend health, home page, real prediction through the API, invalid booking |
 
 ---
 
@@ -492,7 +494,7 @@ was validated on, normal traffic stays around 5–10% drifted features and injec
 | Workflow | Runs on | What it does |
 |---|---|---|
 | `ci.yml` · `lint-and-test` | every push and pull request | `ruff check .` (lint) and `pytest` (unit tests). Required to pass before a PR can be merged. |
-| `ci.yml` · `integration` | every push and pull request, after `lint-and-test` | Trains and registers a champion model, builds the API image, starts the container and runs `tests/integration` against it with real HTTP requests (health, prediction, bad input → 422, `/metrics`). Container logs are printed if it fails. |
+| `ci.yml` · `integration` | every push and pull request, after `lint-and-test` | Trains and registers a champion model, builds the API and frontend images, starts both containers on one Docker network (the frontend calls the real API) and runs `tests/integration` against them with real HTTP requests (health, prediction, bad input → 422, `/metrics`, frontend pages). Container logs are printed if it fails. |
 | `cd.yml` | pull requests | Builds every Docker image (no push), so a broken Dockerfile is caught before merging. |
 | `cd.yml` | merge to `main` | Builds the images for `linux/amd64` and `linux/arm64` and publishes them to GitHub Container Registry as `ghcr.io/zhangaiyou07/hotel-mlops-<service>:latest` and `:sha-<commit>`. |
 
