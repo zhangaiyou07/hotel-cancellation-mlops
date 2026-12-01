@@ -34,54 +34,82 @@ set overbooking levels and to contact high-risk guests early.
 
 ## Architecture
 
-> The diagram shows the target architecture. Components marked *(planned)* are still being built.
-
 ```mermaid
-flowchart LR
-    subgraph Training["Training (Prefect flow)"]
-        DATA[("hotel_bookings.csv")] --> PREP["Clean + feature engineering<br/>src/features.py"]
-        PREP --> TRAIN["Train & compare models<br/>src/train.py"]
+flowchart TB
+    subgraph TRAIN["Training · Prefect flow (training service)"]
+        DATA[("data/hotel_bookings.csv")] --> FE_ENG["Clean + feature engineering<br/>src/features.py"]
+        FE_ENG --> FIT["Train 4 candidates + baseline<br/>src/train.py · training/flow.py"]
     end
 
-    TRAIN -->|"params, metrics, models"| MLF["MLflow Tracking"]
-    MLF -->|"best model"| REG["MLflow Model Registry<br/>alias: champion"]
-
-    subgraph Serving["Serving (docker compose)"]
-        USER((User)) --> FE["Frontend<br/>(planned)"]
-        FE -->|"HTTP POST /predict"| API["Model API · FastAPI<br/>(planned)"]
-        REG -->|"load champion"| API
+    subgraph TRACK["MLflow server (mlflow service)"]
+        RUNS["Experiment tracking<br/>params · metrics · models"]
+        REG["Model Registry<br/>hotel-cancellation-model @champion"]
     end
 
-    SIM["Traffic simulator<br/>+ drift injection (planned)"] -->|"requests"| API
-    API -->|"log inputs + predictions"| PG[("PostgreSQL<br/>(planned)")]
-    PG --> EV["Evidently<br/>drift & performance (planned)"]
-    EV -->|"drift metrics"| PG
-    API -->|"/metrics"| PROM["Prometheus (planned)"]
-    PROM --> GRAF["Grafana dashboards + alerts (planned)"]
-    PG --> GRAF
-    GRAF -.->|"drift alert triggers retraining"| TRAIN
+    FIT -->|"log runs"| RUNS
+    FIT -->|"register best model"| REG
 
-    subgraph CICD["GitHub Actions"]
-        CI["CI: ruff + pytest on every push / PR"]
-        CD["CD: build images → GHCR on merge to main (planned)"]
+    subgraph SERVE["Serving"]
+        USER((Revenue manager)) -->|"fills in booking form"| UI["Frontend · Flask<br/>(frontend service, :8501)"]
+        UI -->|"HTTP POST /predict"| API["Model API · FastAPI<br/>(api service, :8000)"]
+        API -->|"probability, risk level,<br/>top SHAP factors"| UI
+    end
+
+    REG -->|"load @champion"| API
+
+    SIM["Traffic simulator<br/>unseen test bookings · --drift"] -->|"HTTP POST /predict"| API
+
+    subgraph STORE["PostgreSQL (postgres service)"]
+        PRED[("predictions")]
+        GT[("ground_truth")]
+        DM[("drift_metrics")]
+    end
+
+    API -->|"log every prediction"| PRED
+    SIM -->|"true outcome"| GT
+    PRED --> EVJ["Evidently drift job<br/>(monitoring service, every 60 s)"]
+    GT --> EVJ
+    EVJ -->|"data drift + ROC-AUC"| DM
+
+    API -->|"/metrics"| PROM["Prometheus"]
+    PROM --> GRAF["Grafana dashboards + alert<br/>(provisioned as code)"]
+    DM --> GRAF
+    GRAF -.->|"drift alert → retrain"| FIT
+
+    subgraph GHA["GitHub Actions"]
+        CI["CI: ruff + pytest + integration test<br/>on every push / PR"]
+        CD["CD: build images → GHCR<br/>on merge to main"]
     end
 ```
+
+The solid arrows show what calls or feeds what. A user's request goes **Frontend → Model API → MLflow champion
+model**, and every prediction is logged to PostgreSQL, where the Evidently job compares it with the training-period
+reference data. The dashed arrow is the retraining path: when the drift alert fires, the Prefect training flow is
+run again (`docker compose run --rm training python -m training.flow`).
 
 ---
 
 ## Repository structure
 
 ```
-├── .github/workflows/ci.yml   ← CI: lint + tests on every push and pull request
-├── data/hotel_bookings.csv    ← raw dataset (Kaggle, CC BY 4.0)
-├── src/
-│   ├── features.py            ← cleaning, out-of-time split, leakage removal, feature engineering, pipelines
-│   ├── evaluation.py          ← CV and metric helpers (from INSY 674)
-│   └── train.py               ← trains candidate models, logs to MLflow, registers the best one
-├── tests/                     ← unit tests (data validation, preprocessing, model sanity)
-├── pyproject.toml             ← ruff + pytest configuration
-├── requirements.txt           ← runtime dependencies
-└── requirements-dev.txt       ← + test / lint tools
+├── docker-compose.yml          ← the whole stack (8 services); `docker compose up -d --build`
+├── .env.example                ← copy to .env (git-ignored) for local passwords
+├── .github/workflows/
+│   ├── ci.yml                  ← lint + unit tests + API-container integration test on every push / PR
+│   └── cd.yml                  ← build images on PRs, publish to GHCR on merge to main
+├── data/hotel_bookings.csv     ← raw dataset (Kaggle, CC BY 4.0)
+├── src/                        ← cleaning, out-of-time split, feature engineering, training (from INSY 674)
+├── training/                   ← Prefect training flow + Dockerfile
+├── api/                        ← FastAPI model service: /predict, /health, /metrics, SHAP top factors
+├── frontend/                   ← Flask web form that calls the API
+├── monitoring/                 ← traffic simulator, Evidently drift job, monitoring tables
+├── infra/
+│   ├── mlflow/                 ← MLflow server image
+│   ├── postgres/               ← database init script
+│   ├── prometheus/             ← scrape config
+│   └── grafana/                ← data sources, dashboards and alert rule (as code)
+├── tests/                      ← unit tests + tests/integration (API container)
+└── docs/images/                ← screenshots used in this README
 ```
 
 ---
@@ -129,6 +157,9 @@ docker compose down               # stop (add -v to also delete the databases)
 | Prometheus | http://localhost:9090 | Scrapes the model API's `/metrics` |
 | Grafana | http://localhost:3000 | Dashboards and alerts, provisioned from `infra/grafana` (dashboards as code) |
 | Model API | http://localhost:8000/docs | FastAPI service: `/predict`, `/health`, `/metrics`; loads `hotel-cancellation-model@champion` from MLflow and logs every prediction to Postgres |
+| **Frontend** | **http://localhost:8501** | Web form for one booking: shows the cancellation probability, risk level and the top reasons (SHAP) |
+| Training | (runs once, then exits) | Prefect flow: trains the candidates and registers the champion if none exists yet; the API waits for it |
+| Monitoring | (background) | Evidently drift job every 60 s; the same image runs the traffic simulator |
 
 To log training runs to the MLflow server in Docker instead of the local `mlflow.db`:
 
@@ -137,10 +168,94 @@ MLFLOW_TRACKING_URI=http://localhost:5001 python -m src.train
 ```
 
 Ports 5001 and 5433 avoid clashes with macOS AirPlay (port 5000) and a locally installed Postgres (port 5432).
-The API needs a registered `@champion` model in this MLflow server: run the training command above once after the
-first `docker compose up`.
+On a fresh start the **training** service trains and registers the champion model (about 1–2 minutes), and the API
+and frontend start once it has finished. No manual step is needed.
+
+> **Docker memory:** give Docker Desktop at least **6–8 GB** of memory (Settings → Resources). With the default
+> limit, training the five candidate models in parallel with the other services can be killed (`exit 137`).
+
+### Demo: normal traffic, then drift
+
+```bash
+# 1. normal traffic: unseen bookings from the out-of-time test period
+docker compose run --rm monitoring python -m monitoring.simulate_traffic --n 450 --rps 5
+# 2. injected drift (lead_time x3, adr x1.6, more Groups and Non Refund bookings)
+docker compose run --rm monitoring python -m monitoring.simulate_traffic --n 900 --rps 5 --drift
+```
+
+After a couple of minutes the drift dashboard turns red and the **Data drift detected** alert fires (see
+[Monitoring: normal traffic vs. injected drift](#monitoring-normal-traffic-vs-injected-drift)).
+
+### Teardown
+
+```bash
+docker compose down        # stop all services, keep data
+docker compose down -v     # stop and delete databases, MLflow artifacts and Grafana state
+```
+
+---
+
+## Tools used
+
+| Tool | Role in this project |
+|---|---|
+| **Docker Compose** | Starts and stops the whole stack (8 services) with one command |
+| **Prefect 3** | Orchestrates training as a flow (load data → train candidates → register best) instead of a notebook |
+| **MLflow** | Tracks every training run (parameters, metrics, models) and keeps the **Model Registry**; the `@champion` alias marks the model in production |
+| **scikit-learn / XGBoost** | Leak-free preprocessing pipeline and the models (logistic regression, random forest, XGBoost) |
+| **FastAPI** | Model API in its own container: input validation (422 on bad input), predictions with SHAP top factors, `/metrics` |
+| **Flask** | Frontend in its own container: a form that calls the API and shows a readable result |
+| **PostgreSQL** | Stores logged predictions, ground-truth outcomes, Evidently drift metrics, and MLflow's runs/registry |
+| **Evidently** | Drift job: compares recent predictions' input features with reference data (data drift) and computes ROC-AUC / PR-AUC once true outcomes are known (model performance) |
+| **Traffic simulator** | Python script that replays unseen test bookings to the API, with a `--drift` option |
+| **Prometheus** | Scrapes the API's `/metrics`: request count, latency, errors, predictions by risk level |
+| **Grafana** | Dashboards (API traffic, drift, model performance) and the drift alert, all provisioned from files in the repo |
+| **GitHub Actions** | CI: ruff + pytest + an integration test against the running API container on every PR. CD: builds images and publishes them to GitHub Container Registry on merge to `main` |
+
+---
+
+## Frontend
+
+Open http://localhost:8501, fill in a booking and press predict. The page calls `POST /predict` on the model API
+(never the model directly) and shows the cancellation probability, the risk level and the top 5 factors pushing
+the prediction up or down. Invalid input, API errors and timeouts are shown as readable messages.
+
+![Frontend](docs/images/frontend.png)
+
+---
+
+## Monitoring: normal traffic vs. injected drift
+
+**Normal traffic** (450 unseen bookings from the out-of-time test period). The API is up with a p95 latency of
+about 0.2 s and no server errors. The drift job finds only **5%** of the features drifted (just `country`), well
+under the 0.3 alert threshold, and ROC-AUC on the labelled bookings is **0.83**, close to the offline test score
+(0.85).
 
 ![Model API dashboard under normal traffic](docs/images/grafana_api_normal.png)
+![Drift dashboard under normal traffic](docs/images/grafana_drift_normal.png)
+
+**After injecting drift** (900 bookings with `--drift`), the share of drifted features jumps to **47–53%** in
+every run (`adr`, `adults`, `lead_time`, `market_segment`, `deposit_type`, …), Evidently flags dataset drift,
+ROC-AUC on labelled bookings drops from 0.83 to **0.70**, and the **Data drift detected** alert fires. It is the
+trigger for retraining with the Prefect flow.
+
+![Drift dashboard after injecting drift](docs/images/grafana_drift_after.png)
+![Drift alert firing](docs/images/grafana_alert_firing.png)
+
+---
+
+## Tests
+
+`pytest` runs on every push and PR (`ci.yml`), and the `integration` job starts the API container and calls it.
+
+| Rubric category | Examples (in `tests/`) |
+|---|---|
+| Data validation | `test_required_columns_present`, `test_target_is_binary_and_not_missing` |
+| Preprocessing | `test_feature_engineer_known_input`, `test_no_leaky_columns_after_feature_engineering` |
+| Model vs. baseline | `test_model_beats_naive_baseline` |
+| Sensible predictions | `test_predictions_are_valid_probabilities`, `test_non_refundable_deposit_raises_cancel_probability` |
+| Drift / alert logic | `test_injected_drift_is_flagged_and_triggers_retraining`, `test_normal_traffic_is_not_flagged` |
+| Integration | `tests/integration/test_api_container.py`: health, real prediction, bad input → 422, `/metrics` |
 
 ---
 
@@ -277,7 +392,9 @@ Published images: https://github.com/zhangaiyou07?tab=packages&repo_name=hotel-c
 5. CI (ruff + pytest) must pass before merging. We merge with a merge commit, never squash.
 6. No secrets in the repo: credentials live in a local `.env` (git-ignored) or in GitHub Actions secrets.
 
-## Dockerized Training Service and Prefect Orchestration
+---
+
+## Training pipeline (Prefect, `training` service)
 
 The training pipeline is orchestrated using Prefect 3 and runs inside a dedicated Docker container without requiring a local Python or Conda environment.
 
